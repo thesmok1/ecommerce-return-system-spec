@@ -166,6 +166,49 @@ sequenceDiagram
 }
 ```
 
+
+
+### Endpoint Specification: Create Return Request
+* **Method & Path:** `POST /api/v1/returns`
+* **Description:** Validates order eligibility, creates a return record, and triggers either label generation (`APPROVED`) or support escalation (`MANUAL_REVIEW`).
+
+**Request Payload (`application/json`):**
+```json
+{
+  "order_id": "ORD-2026-88412",
+  "customer_email": "janis.berzins@example.lv",
+  "items": [
+    {
+      "sku": "SHOE-RED-42",
+      "quantity": 1,
+      "reason_code": "WRONG_SIZE"
+    }
+  ]
+}
+```
+
+**Success Response — Auto-Approved (`201 Created`):**
+```json
+{
+  "return_id": "RET-99401",
+  "status": "APPROVED",
+  "refund_amount": 89.90,
+  "currency": "EUR",
+  "shipping_label_url": "https://cdn.store.lv/labels/RET-99401.pdf",
+  "tracking_number": "LV123456789DPD"
+}
+```
+
+**Success Response — Escalated to Support (`201 Created`):**
+```json
+{
+  "return_id": "RET-99402",
+  "status": "MANUAL_REVIEW",
+  "review_sla_hours": 4,
+  "ticket_id": "CRM-4510"
+}
+```
+
 ### Endpoint Specification: Create Return Request
 * **Method & Path:** `POST /api/v1/returns`
 * **Description:** Validates order eligibility, creates a return record, and triggers label generation.
