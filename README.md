@@ -91,27 +91,79 @@ sequenceDiagram
     participant UI as Return Portal (Frontend)
     participant API as Return Service (Backend)
     participant OMS as Order & Warehouse API
+    participant CRM as Support CRM
     participant PSP as Payment Gateway
 
     Customer->>UI: Enters Order ID + Email
     UI->>API: POST /api/v1/returns (JSON)
     API->>OMS: GET /orders/{order_id}
     OMS-->>API: 200 OK (delivery_date, items, amount)
-    
-    alt Eligible (<= 14 days & <= 500 EUR)
+
+    alt Window expired (> 14 days) or duplicate request
+        API-->>UI: 422 Unprocessable Entity (error_code)
+        UI-->>Customer: Displays specific rejection message
+    else High-value (> 500 EUR) or restricted category
+        API->>CRM: POST /tickets (order_metadata, priority: HIGH)
+        CRM-->>API: 201 Created (ticket_id)
+        API-->>UI: 201 Created (status: MANUAL_REVIEW)
+        UI-->>Customer: Displays "Review within 4 business hours"
+    else Eligible (<= 14 days, <= 500 EUR, standard category)
         API->>OMS: POST /shipments/return-label
         OMS-->>API: 201 Created (tracking_number, label_url)
         API-->>UI: 201 Created (status: APPROVED, label_url)
         UI-->>Customer: Displays downloadable return label
-    else Window expired or duplicate request
-        API-->>UI: 422 Unprocessable Entity (error_code)
-        UI-->>Customer: Displays specific rejection message
     end
 
-    Note over OMS,PSP: Triggered asynchronously upon warehouse scan
-    OMS->>API: Webhook: event = WAREHOUSE_RECEIVED
-    API->>PSP: POST /refunds (payment_id, amount)
-    PSP-->>API: 200 OK (refund_id)
+    Note over OMS,PSP: Triggered asynchronously upon warehouse scan (after return approval)
+    OMS->>API: Webhook: WAREHOUSE_RECEIVED (inspection_status)
+    alt inspection_status == GOOD
+        API->>PSP: POST /refunds (payment_id, amount, idempotency_key)
+        PSP-->>API: 200 OK (refund_id)
+    else inspection_status == DAMAGED
+        API->>CRM: POST /tickets (return_id, warehouse_photos)
+        CRM-->>API: 201 Created (ticket_id)
+    end
+```
+
+### Endpoint Specification: Create Return Request
+* **Method & Path:** `POST /api/v1/returns`
+* **Description:** Validates order eligibility, creates a return record, and triggers either label generation (`APPROVED`) or support escalation (`MANUAL_REVIEW`).
+
+**Request Payload (`application/json`):**
+```json
+{
+  "order_id": "ORD-2026-88412",
+  "customer_email": "janis.berzins@example.lv",
+  "items": [
+    {
+      "sku": "SHOE-RED-42",
+      "quantity": 1,
+      "reason_code": "WRONG_SIZE"
+    }
+  ]
+}
+```
+
+**Success Response — Auto-Approved (`201 Created`):**
+```json
+{
+  "return_id": "RET-99401",
+  "status": "APPROVED",
+  "refund_amount": 89.90,
+  "currency": "EUR",
+  "shipping_label_url": "https://cdn.store.lv/labels/RET-99401.pdf",
+  "tracking_number": "LV123456789DPD"
+}
+```
+
+**Success Response — Escalated to Support (`201 Created`):**
+```json
+{
+  "return_id": "RET-99402",
+  "status": "MANUAL_REVIEW",
+  "review_sla_hours": 4,
+  "ticket_id": "CRM-4510"
+}
 ```
 
 ### Endpoint Specification: Create Return Request
@@ -140,7 +192,7 @@ sequenceDiagram
   "status": "APPROVED",
   "refund_amount": 89.90,
   "currency": "EUR",
-  "shipping_label_url": "[https://cdn.store.lv/labels/RET-99401.pdf](https://cdn.store.lv/labels/RET-99401.pdf)",
+  "shipping_label_url": "https://cdn.store.lv/labels/RET-99401.pdf",
   "tracking_number": "LV123456789DPD"
 }
 ```
